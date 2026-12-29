@@ -26,11 +26,13 @@ data class Signer(val name: String, val date: String)
 
 object Verifier {
     private val bc = BouncyCastleProvider()
+    private val rootErrors = ArrayList<String>()
     private const val BASE = "https://cca.gov.in/cca/sites/default/files/files/"
 
     // Official CCA India root certificates, downloaded once over HTTPS
     private fun roots(ctx: Context): Set<TrustAnchor> {
-        val factory = CertificateFactory.getInstance("X.509")
+        val factory = CertificateFactory.getInstance("X.509", bc)
+        rootErrors.clear()
         val set = listOf("CCAIndia2022.cer", "CCAIndia2022SPL.cer", "CCAIndia2014.cer", "CCAIndia2015.cer")
             .mapNotNull { n ->
                 runCatching {
@@ -42,7 +44,7 @@ object Verifier {
                     val cert = factory.generateCertificate(bytes.inputStream()) as X509Certificate
                     f.writeBytes(bytes)
                     TrustAnchor(cert, null)
-                }.getOrNull()
+                }.onFailure { rootErrors.add("$n: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
             }.toSet()
         require(set.isNotEmpty()) { "Could not download CCA India certificates. Check internet." }
         return set
@@ -124,10 +126,10 @@ object Verifier {
     private fun checkChain(cert: X509Certificate, all: List<X509Certificate>, anchors: Set<TrustAnchor>, at: Date) {
         try {
             val params = PKIXBuilderParameters(anchors, X509CertSelector().apply { certificate = cert })
-            params.addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(all)))
+            params.addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(all), bc))
             params.isRevocationEnabled = false
             params.date = at
-            val path = CertPathBuilder.getInstance("PKIX").build(params).certPath
+            val path = CertPathBuilder.getInstance("PKIX", bc).build(params).certPath
             val validator = CertPathValidator.getInstance("PKIX")
             val checker = validator.revocationChecker as PKIXRevocationChecker
             checker.options = EnumSet.of(PKIXRevocationChecker.Option.SOFT_FAIL)
@@ -135,7 +137,7 @@ object Verifier {
             params.isRevocationEnabled = true
             validator.validate(path, params)
         } catch (e: Exception) {
-            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4")
+            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v3]")
         }
     }
 
