@@ -4,7 +4,11 @@ import android.content.Context
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import org.bouncycastle.asn1.x509.AccessDescription
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess
+import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.cert.X509CertificateHolder
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedData
@@ -80,12 +84,39 @@ object Verifier {
                 val converter = JcaX509CertificateConverter().setProvider(bc)
                 val all = cms.certificates.getMatches(null).map { converter.getCertificate(it) }
                 val date = sig.signDate?.time ?: Date()
-                checkChain(converter.getCertificate(holder), all, anchors, date)
+                checkChain(converter.getCertificate(holder), withIssuers(all), anchors, date)
                 val cn = Regex("CN=([^,]+)").find(converter.getCertificate(holder).subjectX500Principal.name)
                 Signer(cn?.groupValues?.get(1) ?: sig.name ?: "Unknown",
                     SimpleDateFormat("yyyy.MM.dd HH:mm:ss z", Locale.US).format(date))
             }
         }
+    }
+
+    // Many PDFs carry only the signer's certificate. Fetch the missing issuers from the
+    // address written inside each certificate. They are still trusted only under a CCA root.
+    private fun withIssuers(start: List<X509Certificate>): List<X509Certificate> {
+        val all = LinkedHashSet(start)
+        val queue = ArrayList(start)
+        var i = 0
+        while (i < queue.size && i < 10) {
+            for (url in issuerUrls(queue[i++])) runCatching {
+                val c = URL(url).openConnection()
+                c.connectTimeout = 15000
+                c.readTimeout = 15000
+                val bytes = c.getInputStream().use { it.readBytes() }
+                CertificateFactory.getInstance("X.509", bc).generateCertificates(bytes.inputStream())
+                    .forEach { val x = it as X509Certificate; if (all.add(x)) queue.add(x) }
+            }
+        }
+        return all.toList()
+    }
+
+    private fun issuerUrls(cert: X509Certificate): List<String> {
+        val raw = cert.getExtensionValue("1.3.6.1.5.5.7.1.1") ?: return emptyList()
+        return AuthorityInformationAccess.getInstance(JcaX509ExtensionUtils.parseExtensionValue(raw))
+            .accessDescriptions
+            .filter { it.accessMethod == AccessDescription.id_ad_caIssuers && it.accessLocation.tagNo == GeneralName.uniformResourceIdentifier }
+            .map { it.accessLocation.name.toString() }
     }
 
     private fun CMSSignedData.signerInformation() = signerInfos.signers.single()
@@ -104,7 +135,7 @@ object Verifier {
             params.isRevocationEnabled = true
             validator.validate(path, params)
         } catch (e: Exception) {
-            error("Signer certificate is not trusted: ${e.message}")
+            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4")
         }
     }
 
