@@ -1,0 +1,14 @@
+plugins { id "com.android.application"; id "org.jetbrains.kotlin.android" }
+android {
+    namespace "com.pdfverify"
+    compileSdk 34
+    defaultConfig { applicationId "com.pdfverify"; minSdk 26; targetSdk 34; versionCode 1; versionName "1.0" }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    packaging { resources { excludes += ["META-INF/versions/**", "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA"] } }
+}
+dependencies {
+    implementation "com.tom-roush:pdfbox-android:2.0.27.0"
+    implementation "org.bouncycastle:bcpkix-jdk15to18:1.72"
+    implementation "org.bouncycastle:bcprov-jdk15to18:1.72"
+}
