@@ -41,7 +41,7 @@ object Verifier {
                         connectTimeout = 15000; readTimeout = 15000
                         getInputStream().use { it.readBytes() }
                     }
-                    val cert = factory.generateCertificate(bytes.inputStream()) as X509Certificate
+                    val cert = factory.generateCertificate((if ("MII" in String(bytes).take(10)) java.util.Base64.getMimeDecoder().decode(bytes) else bytes).inputStream()) as X509Certificate
                     f.writeBytes(bytes)
                     TrustAnchor(cert, null)
                 }.onFailure { rootErrors.add("$n: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
@@ -137,7 +137,7 @@ object Verifier {
             params.isRevocationEnabled = true
             validator.validate(path, params)
         } catch (e: Exception) {
-            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v3]")
+            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v4]")
         }
     }
 
