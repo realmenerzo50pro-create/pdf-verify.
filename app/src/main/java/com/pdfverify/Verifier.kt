@@ -35,7 +35,7 @@ object Verifier {
             .mapNotNull { n ->
                 runCatching {
                     val f = File(ctx.filesDir, n)
-                    val bytes = if (f.exists()) f.readBytes() else URL(BASE + n).openConnection().run {
+                    val bytes = runCatching { ctx.assets.open(n).use { it.readBytes() } }.getOrNull() ?: if (f.exists()) f.readBytes() else URL(BASE + n).openConnection().run {
                         connectTimeout = 15000; readTimeout = 15000
                         getInputStream().use { it.readBytes() }
                     }
