@@ -57,7 +57,7 @@ class MainActivity : Activity() {
                 res.onSuccess { (signers, bytes) ->
                     output = bytes
                     dialog.setTitle("✅ Signature valid")
-                        .setMessage(signers.joinToString("\n") { "Signed by ${it.name}\n${it.date}" })
+                        .setMessage(signers.joinToString("\n") { "Signed by ${it.name}\n${it.date}" + if (it.revocationOk) "" else "\n\n⚠ Could not confirm online whether this certificate was revoked." })
                         .setPositiveButton("Save PDF") { _, _ ->
                             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf")

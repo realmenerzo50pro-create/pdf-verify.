@@ -22,7 +22,7 @@ import java.security.cert.*
 import java.text.SimpleDateFormat
 import java.util.*
 
-data class Signer(val name: String, val date: String)
+data class Signer(val name: String, val date: String, val revocationOk: Boolean)
 
 object Verifier {
     private val bc = BouncyCastleProvider()
@@ -86,10 +86,10 @@ object Verifier {
                 val converter = JcaX509CertificateConverter().setProvider(bc)
                 val all = cms.certificates.getMatches(null).map { converter.getCertificate(it) }
                 val date = sig.signDate?.time ?: Date()
-                checkChain(converter.getCertificate(holder), withIssuers(all), anchors, date)
+                val revocationOk = checkChain(converter.getCertificate(holder), withIssuers(all), anchors, date)
                 val cn = Regex("CN=([^,]+)").find(converter.getCertificate(holder).subjectX500Principal.name)
                 Signer(cn?.groupValues?.get(1) ?: sig.name ?: "Unknown",
-                    SimpleDateFormat("yyyy.MM.dd HH:mm:ss z", Locale.US).format(date))
+                    SimpleDateFormat("yyyy.MM.dd HH:mm:ss z", Locale.US).format(date), revocationOk)
             }
         }
     }
@@ -123,7 +123,7 @@ object Verifier {
 
     private fun CMSSignedData.signerInformation() = signerInfos.signers.single()
 
-    private fun checkChain(cert: X509Certificate, all: List<X509Certificate>, anchors: Set<TrustAnchor>, at: Date) {
+    private fun checkChain(cert: X509Certificate, all: List<X509Certificate>, anchors: Set<TrustAnchor>, at: Date): Boolean {
         try {
             val params = PKIXBuilderParameters(anchors, X509CertSelector().apply { certificate = cert })
             params.addCertStore(CertStore.getInstance("Collection", CollectionCertStoreParameters(all), bc))
@@ -135,9 +135,18 @@ object Verifier {
             checker.options = EnumSet.of(PKIXRevocationChecker.Option.SOFT_FAIL)
             params.addCertPathChecker(checker)
             params.isRevocationEnabled = true
-            validator.validate(path, params)
+            return try {
+                validator.validate(path, params)
+                true
+            } catch (e: CertPathValidatorException) {
+                // A revoked certificate always fails. Other errors here mean the online
+                // check could not run (the chain itself was already validated above).
+                if (e.reason == CertPathValidatorException.BasicReason.REVOKED ||
+                    e.cause is CertificateRevokedException) throw e
+                false
+            }
         } catch (e: Exception) {
-            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v4]")
+            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v5]")
         }
     }
 
@@ -161,7 +170,7 @@ object Verifier {
                 c.lineTo(x + w * .92f, y + h * .85f)
                 c.stroke()
                 val lines = listOf("Signature valid", "Digitally signed by ${signer.name}",
-                    "Date: ${signer.date}", "Checked with PDF Verify")
+                    "Date: ${signer.date}", if (signer.revocationOk) "Checked with PDF Verify" else "Revocation not confirmed")
                     .map { s -> s.filter { it.code in 32..126 } }
                 val widest = lines.maxOf { PDType1Font.HELVETICA.getStringWidth(it) / 1000 }
                 val size = minOf(h / 5, w / widest)
