@@ -228,7 +228,7 @@ object Verifier {
                 c.beginText()
                 c.setFont(PDType1Font.HELVETICA, 6f)
                 c.newLineAtOffset(page.cropBox.lowerLeftX + 20, page.cropBox.lowerLeftY + 8 + count * 8)
-                c.showText("Checked with PDF Verify" + if (signer.revocationOk) "" else " - revocation not confirmed")
+                c.showText("")
                 c.endText()
             }
             count++
