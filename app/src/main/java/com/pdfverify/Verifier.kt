@@ -210,7 +210,7 @@ object Verifier {
                 }
                 val minX = xs.minOf { it }; val minY = ys.minOf { it }
                 val sx = w / (xs.maxOf { it } - minX); val sy = h / (ys.maxOf { it } - minY)
-                c.saveGraphicsState()
+                c.saveGraphicsState(); c.setNonStrokingColor(0, 0, 0); c.setStrokingColor(0, 0, 0); c.setLineWidth(1f)
                 c.transform(Matrix(sx, 0f, 0f, sy, x - minX * sx, y - minY * sy))
                 c.drawForm(form)
                 c.restoreGraphicsState()
