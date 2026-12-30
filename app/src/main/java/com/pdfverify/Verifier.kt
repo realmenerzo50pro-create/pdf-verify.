@@ -4,6 +4,8 @@ import android.content.Context
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
+import com.tom_roush.pdfbox.util.Matrix
 import org.bouncycastle.asn1.x509.AccessDescription
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
 import org.bouncycastle.asn1.x509.GeneralName
@@ -146,44 +148,92 @@ object Verifier {
                 false
             }
         } catch (e: Exception) {
-            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v5]")
+            error("Signer certificate is not trusted: ${e.message}\n\nIssuer: ${cert.issuerX500Principal.name}\nRoots loaded: ${anchors.size}/4\nCertificates found: ${all.size}\n${rootErrors.joinToString("\n")}\n[v6]")
         }
+    }
+
+    // Empties the old status layers (question mark, "Signature Not Verified").
+    // Layer n2, which holds the original signer text, is left untouched.
+    private fun clearStatus(form: PDFormXObject, depth: Int = 0) {
+        val res = form.resources ?: return
+        for (name in res.xObjectNames) {
+            val child = res.getXObject(name) as? PDFormXObject ?: continue
+            if (name.name in listOf("n1", "n3", "n4")) child.cosObject.createOutputStream().close()
+            else if (depth < 3) clearStatus(child, depth + 1)
+        }
+    }
+
+    private fun tick(c: PDPageContentStream, cx: Float, cy: Float, u: Float) {
+        val pts = listOf(.27f to .39f, .37f to .32f, -.10f to -.38f, -.38f to -.085f, -.31f to .01f, -.10f to -.20f)
+        fun path(d: Float) {
+            pts.forEachIndexed { i, (px, py) ->
+                val x = cx + (px + d) * u
+                val y = cy + (py - d) * u
+                if (i == 0) c.moveTo(x, y) else c.lineTo(x, y)
+            }
+            c.closePath()
+        }
+        c.setNonStrokingColor(0, 0, 0)
+        path(.027f)
+        c.fill()
+        c.setNonStrokingColor(0, 180, 60)
+        c.setStrokingColor(0, 0, 0)
+        c.setLineWidth(u * .008f)
+        path(0f)
+        c.fillAndStroke()
     }
 
     /** Makes a copy with the green tick. Called only after verify() succeeded. */
     fun stamp(pdf: ByteArray, signers: List<Signer>): ByteArray = PDDocument.load(pdf).use { doc ->
         doc.isAllSecurityToBeRemoved = true
-        val fields = doc.signatureFields.filter { it.signature != null }
-        var index = 0
-        for (field in fields) for (widget in field.widgets) {
+        var count = 0
+        for (field in doc.signatureFields.filter { it.signature != null }) for (widget in field.widgets) {
             val box = widget.rectangle ?: continue
-            val page = doc.pages.firstOrNull { p -> p.annotations.any { it.cosObject == widget.cosObject } } ?: continue
             if (box.width < 20 || box.height < 10) continue
-            val signer = signers[minOf(index++, signers.lastIndex)]
+            val page = doc.pages.firstOrNull { p -> p.annotations.any { it.cosObject == widget.cosObject } } ?: continue
+            val form = widget.appearance?.normalAppearance?.appearanceStream ?: continue
+            clearStatus(form)
             page.annotations = page.annotations.filter { it.cosObject != widget.cosObject }
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { c ->
                 val x = box.lowerLeftX; val y = box.lowerLeftY; val w = box.width; val h = box.height
-                c.setStrokingColor(0, 170, 60)
-                c.setLineWidth(h / 9)
-                c.moveTo(x + w * .55f, y + h * .4f)
-                c.lineTo(x + w * .68f, y + h * .15f)
-                c.lineTo(x + w * .92f, y + h * .85f)
-                c.stroke()
-                val lines = listOf("Signature valid", "Digitally signed by ${signer.name}",
-                    "Date: ${signer.date}", if (signer.revocationOk) "Checked with PDF Verify" else "Revocation not confirmed")
-                    .map { s -> s.filter { it.code in 32..126 } }
-                val widest = lines.maxOf { PDType1Font.HELVETICA.getStringWidth(it) / 1000 }
-                val size = minOf(h / 5, w / widest)
-                c.setNonStrokingColor(0, 0, 0)
-                lines.forEachIndexed { i, s ->
-                    c.beginText()
-                    c.setFont(PDType1Font.HELVETICA, size)
-                    c.newLineAtOffset(x, y + h - size * 1.2f * (i + 1))
-                    c.showText(s)
-                    c.endText()
+
+                // Same order as Adobe: tick first, original text on top of it
+                tick(c, x + w / 2, y + h / 2, minOf(h, w / 2))
+
+                val m = form.matrix
+                val b = form.bBox
+                val xs = ArrayList<Float>()
+                val ys = ArrayList<Float>()
+                for (px in listOf(b.lowerLeftX, b.upperRightX)) for (py in listOf(b.lowerLeftY, b.upperRightY)) {
+                    xs.add(m.getValue(0, 0) * px + m.getValue(1, 0) * py + m.getValue(2, 0))
+                    ys.add(m.getValue(0, 1) * px + m.getValue(1, 1) * py + m.getValue(2, 1))
                 }
+                val minX = xs.minOf { it }; val minY = ys.minOf { it }
+                val sx = w / (xs.maxOf { it } - minX); val sy = h / (ys.maxOf { it } - minY)
+                c.saveGraphicsState()
+                c.transform(Matrix(sx, 0f, 0f, sy, x - minX * sx, y - minY * sy))
+                c.drawForm(form)
+                c.restoreGraphicsState()
+
+                val size = minOf(h * .21f, w / 7f)
+                c.setNonStrokingColor(0, 0, 0)
+                c.beginText()
+                c.setFont(PDType1Font.HELVETICA, size)
+                c.newLineAtOffset(x, y + h - size * .9f)
+                c.showText("Signature valid")
+                c.endText()
+
+                // Small honest note at the foot of the page, outside the signature block
+                val signer = signers[minOf(count, signers.lastIndex)]
+                c.beginText()
+                c.setFont(PDType1Font.HELVETICA, 6f)
+                c.newLineAtOffset(page.cropBox.lowerLeftX + 20, page.cropBox.lowerLeftY + 8 + count * 8)
+                c.showText("Checked with PDF Verify" + if (signer.revocationOk) "" else " - revocation not confirmed")
+                c.endText()
             }
+            count++
         }
+        require(count > 0) { "Signature is valid, but this PDF has no visible signature box to mark." }
         doc.documentCatalog.acroForm = null
         ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
     }
