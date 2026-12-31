@@ -198,8 +198,8 @@ object Verifier {
                 val x = box.lowerLeftX; val y = box.lowerLeftY; val w = box.width; val h = box.height
 
                 // Same order as Adobe: tick first, original text on top of it
-                val u = minOf(h, w / 2) * 1.1f
-                tick(c, x + w / 2 - u * .014f, y + h / 2, u)
+                val u = minOf(h, w / 2) * 0.917f
+                tick(c, x + w / 2 + u * .015f, y + h / 2, u)
 
                 val m = form.matrix
                 val b = form.bBox
@@ -216,11 +216,11 @@ object Verifier {
                 c.drawForm(form)
                 c.restoreGraphicsState()
 
-                val size = minOf(h * .21f, w / 7f) * 1.045f
+                val size = minOf(h * .21f, w / 7f) * .957f
                 c.setNonStrokingColor(0, 0, 0)
                 c.beginText()
                 c.setFont(PDType1Font.HELVETICA, size)
-                c.newLineAtOffset(x - size * .27f, y + h - size * .66f)
+                c.newLineAtOffset(x + size * .28f, y + h - size * 1.19f)
                 c.showText("Signature valid")
                 c.endText()
 
