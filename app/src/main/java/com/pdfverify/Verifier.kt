@@ -164,23 +164,26 @@ object Verifier {
     }
 
     private fun tick(c: PDPageContentStream, cx: Float, cy: Float, u: Float) {
-        val pts = listOf(.27f to .39f, .37f to .32f, -.10f to -.38f, -.38f to -.085f, -.31f to .01f, -.10f to -.20f)
-        fun path(d: Float) {
-            pts.forEachIndexed { i, (px, py) ->
-                val x = cx + (px + d) * u
-                val y = cy + (py - d) * u
+        // Exact shape from original_right_mark.pdf (100 x 100 grid, y downwards)
+        fun path(vararg p: Float) {
+            for (i in p.indices step 2) {
+                val x = cx + (p[i] - 50.5f) * u / 100
+                val y = cy + (50.5f - p[i + 1]) * u / 100
                 if (i == 0) c.moveTo(x, y) else c.lineTo(x, y)
             }
             c.closePath()
         }
+        fun mark() = path(12.5f, 58.24f, 19.92f, 50f, 40.52f, 73.08f, 77.61f, 12.91f, 87.5f, 20.33f, 39.7f, 87.09f)
         c.setNonStrokingColor(0, 0, 0)
-        path(.027f)
-        c.fill()
-        c.setNonStrokingColor(0, 180, 60)
         c.setStrokingColor(0, 0, 0)
-        c.setLineWidth(u * .008f)
-        path(0f)
+        c.setLineWidth(u * .030567f)
+        path(14.15f, 61.54f, 21.57f, 53.3f, 42.17f, 76.37f, 79.26f, 16.21f, 89.15f, 23.63f, 41.35f, 90.38f)
         c.fillAndStroke()
+        mark()
+        c.fillAndStroke()
+        c.setNonStrokingColor(0, 180, 60)
+        mark()
+        c.fill()
     }
 
     /** Makes a copy with the green tick. Called only after verify() succeeded. */
